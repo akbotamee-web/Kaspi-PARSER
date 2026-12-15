@@ -1,6 +1,8 @@
 """Сбор доступных карточек смартфонов Kaspi.kz в Excel."""
 
+import os
 import re
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import pandas as pd
@@ -15,6 +17,13 @@ from bs4 import BeautifulSoup, Tag
 
 CATEGORY_URL = "https://kaspi.kz/shop/c/smartphones/"
 OUTPUT_FILE = "kaspi_smartphones.xlsx"
+# Excel, собранный ранее (на Proxmox) и лежащий в корне репозитория.
+# Показывается в интерфейсе как архив, если с сервера Kaspi недоступен.
+ARCHIVE_FILE = str(Path(__file__).resolve().parent / "kaspi_smartphones.xlsx")
+# Демо-источник: открытый тестовый API для учебных проектов, категория смартфонов.
+DEMO_API_URL = os.environ.get(
+	"DEMO_API_URL", "https://dummyjson.com/products/category/smartphones"
+)
 PRODUCT_PATH = re.compile(r"/shop/p/")
 PRICE_PATTERN = re.compile(r"(\d[\d\s\u00a0\u202f]*)\s*(?:₸|тг)", re.IGNORECASE)
 PRODUCT_LINK_SELECTOR = 'a[href*="/shop/p/"]'
@@ -50,8 +59,12 @@ def fetch_all_products(url: str) -> tuple[list[dict[str, object]], int, bool]:
         response = curl_requests.get(url, impersonate="chrome", timeout=30)
         print("Kaspi HTTP STATUS:", response.status_code)
 
-        if response.status_code == 429:
-            print("Kaspi сұранысты шектеді. Парсер тоқтатылды.")
+        if response.status_code in (403, 429):
+            retry_after = response.headers.get("Retry-After", "-")
+            print(
+                f"Kaspi сұранысты шектеді (HTTP {response.status_code}, "
+                f"Retry-After: {retry_after}). Парсер тоқтатылды, қайта сұраныс жіберілмейді."
+            )
             return [], 0, True
 
     except Exception as error:
@@ -244,9 +257,31 @@ def parse_products(html: str) -> list[dict[str, object]]:
 	return products
 
 
+def fetch_demo_products(url: str = DEMO_API_URL) -> list[dict[str, object]]:
+	"""Собирает смартфоны из демо-источника DummyJSON (тестовый API для учебных проектов)."""
+	response = curl_requests.get(url, params={"limit": 0}, timeout=30)
+	print("Demo HTTP STATUS:", response.status_code)
+	response.raise_for_status()
+
+	products: list[dict[str, object]] = []
+	for item in response.json().get("products", []):
+		products.append(
+			{
+				"Название": item.get("title", ""),
+				"Цена, $": item.get("price"),
+				"Ссылка": f"https://dummyjson.com/products/{item.get('id')}",
+				"Бренд": item.get("brand") or "",
+				"Рейтинг": item.get("rating"),
+				"В наличии, шт.": item.get("stock"),
+			}
+		)
+	return products
+
+
 def save_to_excel(products: list[dict[str, object]], filename: str = OUTPUT_FILE) -> None:
-	"""Сохраняет список товаров в Excel."""
-	dataframe = pd.DataFrame(products, columns=["Название", "Цена, ₸", "Ссылка", "Бренд"])
+	"""Сохраняет список товаров в Excel. Колонки берутся из данных источника."""
+	Path(filename).resolve().parent.mkdir(parents=True, exist_ok=True)
+	dataframe = pd.DataFrame(products)
 	dataframe.to_excel(filename, index=False, engine="openpyxl")
 
 

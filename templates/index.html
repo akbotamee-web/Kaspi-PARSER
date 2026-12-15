@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kaspi Smartphone Parser</title>
+    {% if is_running %}<meta http-equiv="refresh" content="5">{% endif %}
     <style>
         * { box-sizing: border-box; }
         body {
@@ -58,6 +59,24 @@
             color: white;
         }
         .footer { margin-top: 30px; font-size: 12px; color: #778397; }
+        .sources { border: 0; padding: 0; margin: 0 0 18px; }
+        .sources legend { font-weight: bold; margin-bottom: 10px; }
+        .option {
+            display: flex;
+            gap: 12px;
+            align-items: flex-start;
+            padding: 14px;
+            margin-bottom: 10px;
+            background: #111925;
+            border: 1px solid #35445a;
+            border-radius: 12px;
+            cursor: pointer;
+        }
+        .option input { margin-top: 3px; accent-color: #ffda45; }
+        .option small { display: block; color: #8d99ad; margin-top: 4px; }
+        .files { margin-top: 26px; }
+        .files h2 { font-size: 16px; margin: 0 0 6px; }
+        .updated { display: block; font-weight: normal; font-size: 12px; opacity: .75; margin-top: 4px; }
     </style>
 </head>
 <body>
@@ -72,13 +91,34 @@
         </div>
 
         <form action="/start" method="POST">
+            <fieldset class="sources" {% if is_running %}disabled{% endif %}>
+                <legend>Дереккөз:</legend>
+                <label class="option">
+                    <input type="radio" name="source" value="kaspi" checked>
+                    <span>Kaspi.kz — нақты деректер
+                        <small>Серверден Kaspi шектеу қоюы мүмкін (HTTP 429).</small></span>
+                </label>
+                <label class="option">
+                    <input type="radio" name="source" value="demo">
+                    <span>Демо-дереккөз (DummyJSON)
+                        <small>Оқу мақсатындағы тест API, смартфондар санаты.</small></span>
+                </label>
+            </fieldset>
             <button type="submit" {% if is_running %}disabled{% endif %}>
                 {% if is_running %}Парсер жұмыс істеп жатыр...{% else %}Парсерді іске қосу{% endif %}
             </button>
         </form>
 
-        {% if file_exists %}
-            <a class="download" href="/download">Excel файлын жүктеу</a>
+        {% if files %}
+            <div class="files">
+                <h2>Excel файлдары</h2>
+                {% for f in files %}
+                    <a class="download" href="/download/{{ f.key }}">
+                        {{ f.label }}
+                        {% if f.updated %}<span class="updated">жаңартылды: {{ f.updated }}</span>{% endif %}
+                    </a>
+                {% endfor %}
+            </div>
         {% endif %}
 
         <div class="footer">Kaspi Smartphone Parser · Qajet Cloud</div>
