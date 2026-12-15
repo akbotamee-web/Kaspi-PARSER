@@ -1,0 +1,13 @@
+services:
+  kaspi-smartphone-web:
+    build: .
+    container_name: kaspi-smartphone-web
+    restart: unless-stopped
+    ports:
+      - "5005:5000"
+    environment:
+      OUTPUT_FILE: /app/data/kaspi_smartphones.xlsx
+      SECRET_KEY: change-this-secret
+    volumes:
+      - ./data:/app/data
+    shm_size: 1gb

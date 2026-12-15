@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kaspi Smartphone Parser</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            background: #10141d;
+            color: #fff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 25px;
+        }
+        .container {
+            width: 100%;
+            max-width: 650px;
+            background: #1b2230;
+            border: 1px solid #303b4e;
+            border-radius: 20px;
+            padding: 40px;
+            box-shadow: 0 20px 60px #0005;
+        }
+        .tag { color: #ffda45; font-size: 13px; letter-spacing: 2px; }
+        h1 { font-size: 34px; margin: 18px 0 12px; }
+        p { color: #aeb8c9; line-height: 1.6; }
+        .status {
+            margin: 28px 0;
+            padding: 18px;
+            background: #111925;
+            border: 1px solid #35445a;
+            border-radius: 12px;
+            line-height: 1.5;
+        }
+        button, .download {
+            display: block;
+            width: 100%;
+            padding: 16px;
+            border: 0;
+            border-radius: 10px;
+            background: #ffda45;
+            color: #171717;
+            font-weight: bold;
+            font-size: 16px;
+            text-align: center;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        button:disabled { opacity: .5; cursor: not-allowed; }
+        .download {
+            margin-top: 12px;
+            background: #34445b;
+            color: white;
+        }
+        .footer { margin-top: 30px; font-size: 12px; color: #778397; }
+    </style>
+</head>
+<body>
+    <main class="container">
+        <div class="tag">KASPI DATA TOOLS</div>
+        <h1>Smartphone Parser</h1>
+        <p>Kaspi.kz дүкеніндегі смартфондарды автоматты түрде жинап, Excel файлына сақтаңыз.</p>
+
+        <div class="status">
+            <strong>Парсер жағдайы:</strong><br>
+            {{ status }}
+        </div>
+
+        <form action="/start" method="POST">
+            <button type="submit" {% if is_running %}disabled{% endif %}>
+                {% if is_running %}Парсер жұмыс істеп жатыр...{% else %}Парсерді іске қосу{% endif %}
+            </button>
+        </form>
+
+        {% if file_exists %}
+            <a class="download" href="/download">Excel файлын жүктеу</a>
+        {% endif %}
+
+        <div class="footer">Kaspi Smartphone Parser · Qajet Cloud</div>
+    </main>
+</body>
+</html>

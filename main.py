@@ -4,9 +4,12 @@ import re
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import pandas as pd
-from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
+from curl_cffi import requests as curl_requests
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from bs4 import BeautifulSoup, Tag
 
 
@@ -16,7 +19,7 @@ PRODUCT_PATH = re.compile(r"/shop/p/")
 PRICE_PATTERN = re.compile(r"(\d[\d\s\u00a0\u202f]*)\s*(?:₸|тг)", re.IGNORECASE)
 PRODUCT_LINK_SELECTOR = 'a[href*="/shop/p/"]'
 PRODUCT_CARD_SELECTOR = ".item-card"
-PRODUCT_WAIT_TIMEOUT = 15_000
+PRODUCT_WAIT_TIMEOUT = 5_000
 PAGINATION_SELECTOR = ".pagination__el"
 NEXT_PAGE_TEXT = "Следующая"
 CITY_DIALOG_SELECTOR = ".current-location__dialog-wrapper"
@@ -39,97 +42,97 @@ def route_nonessential_resources(route) -> None:
 
 
 def fetch_all_products(url: str) -> tuple[list[dict[str, object]], int, bool]:
-	"""Собирает товары со страниц категории, переходя кнопкой пагинации."""
-	unique_products: dict[str, dict[str, object]] = {}
-	pages_processed = 0
-	challenge_detected = False
+    unique_products = {}
+    pages_processed = 0
+    challenge_detected = False
 
-	with sync_playwright() as playwright:
-		browser = playwright.chromium.launch(headless=False)
-		try:
-			page = browser.new_page(viewport={"width": 1365, "height": 900})
-			page.route("**/*", route_nonessential_resources)
-			page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-			city_dialog = page.locator(CITY_DIALOG_SELECTOR)
-			try:
-				city_dialog.wait_for(state="visible", timeout=CITY_DIALOG_APPEAR_TIMEOUT)
-			except PlaywrightTimeoutError:
-				pass
-			if city_dialog.is_visible():
-				city_link = city_dialog.get_by_text(CITY_NAME, exact=True)
-				if not city_link.count():
-					raise CitySelectionRequiredError
-				try:
-					city_link.click(timeout=5_000)
-					page.wait_for_url("**?c=750000000", timeout=CITY_SELECTION_TIMEOUT)
-					city_dialog.wait_for(state="hidden", timeout=CITY_SELECTION_TIMEOUT)
-				except PlaywrightTimeoutError as error:
-					raise CitySelectionRequiredError from error
-			try:
-				page.locator(PRODUCT_LINK_SELECTOR).first.wait_for(
-					state="visible", timeout=PRODUCT_WAIT_TIMEOUT
-				)
-			except PlaywrightTimeoutError:
-				pass
+    try:
+        response = curl_requests.get(url, impersonate="chrome", timeout=30)
+        print("Kaspi HTTP STATUS:", response.status_code)
 
-			while True:
-				page_text = page.locator("body").inner_text(timeout=5_000)
-				if is_protection_challenge(page_text):
-					challenge_detected = True
-					break
+        if response.status_code == 429:
+            print("Kaspi сұранысты шектеді. Парсер тоқтатылды.")
+            return [], 0, True
 
-				page_products = parse_products(page.content())
-				pages_processed += 1
-				new_products = 0
-				for product in page_products:
-					product_url = str(product["Ссылка"])
-					if product_url not in unique_products:
-						unique_products[product_url] = product
-						new_products += 1
+    except Exception as error:
+        print("HTTP сұраныс қатесі:", error)
+        return [], 0, False
 
-				print(
-					f"Обработана страница {pages_processed}: добавлено {new_products} товаров, "
-					f"всего уникальных товаров: {len(unique_products)}."
-				)
+    options = Options()
+    options.add_argument("-headless")
+    driver = webdriver.Firefox(options=options)
 
-				next_page = page.locator(PAGINATION_SELECTOR).filter(
-					has_text=NEXT_PAGE_TEXT
-				)
-				if not next_page.count():
-					break
+    try:
+        driver.set_window_size(1365, 900)
+        driver.set_page_load_timeout(30)
+        driver.get(url)
 
-				next_control = next_page.last
-				if "_disabled" in (next_control.get_attribute("class") or "").split():
-					break
+        try:
+            WebDriverWait(driver, CITY_DIALOG_APPEAR_TIMEOUT / 1000).until(
+                lambda d: any(x.is_displayed() for x in d.find_elements(By.CSS_SELECTOR, CITY_DIALOG_SELECTOR))
+            )
+        except TimeoutException:
+            pass
 
-				active_page = page.locator(f"{PAGINATION_SELECTOR}._active")
-				if not active_page.count():
-					print("Не удалось определить текущую страницу. Парсер остановлен.")
-					break
-				current_page_number = active_page.inner_text().strip()
+        dialogs = [x for x in driver.find_elements(By.CSS_SELECTOR, CITY_DIALOG_SELECTOR) if x.is_displayed()]
+        if dialogs:
+            links = dialogs[0].find_elements(By.XPATH, ".//*[normalize-space(text())='Алматы']")
+            if not links:
+                raise CitySelectionRequiredError
+            links[0].click()
+            try:
+                WebDriverWait(driver, CITY_SELECTION_TIMEOUT / 1000).until(lambda d: "c=750000000" in d.current_url)
+            except TimeoutException as error:
+                raise CitySelectionRequiredError from error
 
-				try:
-					page.locator(".pagination").scroll_into_view_if_needed(timeout=5_000)
-					next_control.click(timeout=5_000)
-					page.wait_for_function(
-						"""previous_page => {
-							const active = document.querySelector(".pagination__el._active");
-							return active && active.innerText.trim() !== previous_page;
-						}""",
-						arg=current_page_number,
-						timeout=PAGE_CHANGE_TIMEOUT,
-					)
-				except PlaywrightTimeoutError:
-					page_text = page.locator("body").inner_text(timeout=5_000)
-					if is_protection_challenge(page_text):
-						challenge_detected = True
-					else:
-						print("Следующая страница не открылась. Парсер остановлен.")
-					break
-		finally:
-			browser.close()
+        while True:
+            page_text = driver.find_element(By.TAG_NAME, "body").text
+            if is_protection_challenge(page_text):
+                challenge_detected = True
+                break
 
-	return list(unique_products.values()), pages_processed, challenge_detected
+            page_products = parse_products(driver.page_source)
+            pages_processed += 1
+            new_products = 0
+            for product in page_products:
+                product_url = str(product["Ссылка"])
+                if product_url not in unique_products:
+                    unique_products[product_url] = product
+                    new_products += 1
+
+            print(f"Обработана страница {pages_processed}: добавлено {new_products} товаров, всего уникальных товаров: {len(unique_products)}.")
+
+            next_pages = [x for x in driver.find_elements(By.CSS_SELECTOR, PAGINATION_SELECTOR) if NEXT_PAGE_TEXT.casefold() in x.text.casefold()]
+            if not next_pages:
+                break
+            next_control = next_pages[-1]
+            if "_disabled" in (next_control.get_attribute("class") or "").split():
+                break
+
+            active = driver.find_elements(By.CSS_SELECTOR, f"{PAGINATION_SELECTOR}._active")
+            if not active:
+                print("Не удалось определить текущую страницу. Парсер остановлен.")
+                break
+            current = active[0].text.strip()
+
+            try:
+                pagination = driver.find_elements(By.CSS_SELECTOR, ".pagination")
+                if pagination:
+                    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", pagination[0])
+                next_control.click()
+                WebDriverWait(driver, PAGE_CHANGE_TIMEOUT / 1000).until(
+                    lambda d: any(x.text.strip() != current for x in d.find_elements(By.CSS_SELECTOR, f"{PAGINATION_SELECTOR}._active"))
+                )
+            except TimeoutException:
+                if is_protection_challenge(driver.find_element(By.TAG_NAME, "body").text):
+                    challenge_detected = True
+                else:
+                    print("Следующая страница не открылась. Парсер остановлен.")
+                break
+    finally:
+        driver.quit()
+
+    return list(unique_products.values()), pages_processed, challenge_detected
 
 
 def is_protection_challenge(page_text: str) -> bool:
@@ -253,9 +256,9 @@ def main() -> None:
 	except CitySelectionRequiredError:
 		print("Не удалось автоматически выбрать Алматы. Парсер остановлен.")
 		return
-	except PlaywrightError as error:
-		print(f"Не удалось открыть страницу в Playwright: {error}")
-		print("Установите Chromium командой: py -m playwright install chromium")
+	except WebDriverException as error:
+		print(f"Не удалось открыть страницу через Selenium: {error}")
+		print("Проверьте установку Firefox и Selenium.")
 		return
 
 	if challenge_detected:
